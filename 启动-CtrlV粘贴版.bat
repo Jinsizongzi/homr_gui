@@ -1,5 +1,5 @@
 @echo off
-title HOMR GUI (venv / CPU)
+title HOMR GUI (Ctrl+V paste / venv CPU)
 cd /d "%~dp0"
 ".venv\Scripts\python.exe" "homr_gui_cpu.py"
 echo.

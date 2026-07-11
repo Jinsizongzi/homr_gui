@@ -35,7 +35,7 @@ from PyQt6.QtWidgets import (
     QApplication, QWidget, QPushButton, QVBoxLayout,
     QLabel, QGraphicsDropShadowEffect, QHBoxLayout
 )
-from PyQt6.QtCore import Qt, QMimeData, QUrl, QThread, pyqtSignal, QPoint, QTimer
+from PyQt6.QtCore import Qt, QByteArray, QMimeData, QUrl, QThread, pyqtSignal, QPoint, QTimer
 from PyQt6.QtGui import (
     QDrag, QColor
 )
@@ -43,6 +43,16 @@ from PyQt6.QtGui import (
 # 【核心优化 1】把庞大的库和 AI 核心在软件启动时就加载进内存，一直待命！
 from homr.main import process_image, ProcessingConfig
 from homr.music_xml_generator import XmlGeneratorArguments
+
+import stafflist
+
+# MuseScore 3 本体，用于 musicxml→mscx 转换（Ctrl+V 粘贴功能的前置步骤）。
+# 找不到时粘贴功能自动禁用，拖拽功能不受影响。
+MUSESCORE_EXE = r"E:\MuseScore 3.6\bin\MuseScore3.exe"
+MUSESCORE_CLIPBOARD_MIME = "application/musescore/stafflist"
+
+# --no-clipboard = 旧行为：只产出 MusicXML 供拖拽，不覆盖系统剪贴板
+ENABLE_CLIPBOARD = "--no-clipboard" not in sys.argv
 
 # ======================================================================
 #  UI PARAMETERS (CFG) - Minimalist Swiss Dark Mode
@@ -88,8 +98,17 @@ CFG = {
         },
         "success": {
             "title": "转换成功",
-            "sub": "按住拖入 MuseScore",
+            "sub": "去 MuseScore 按 Ctrl+V",
             "bg": "#9AB593",            # Muted Pastel Green (柔和绿)
+            "bg_hover": "#ADC9A6",
+            "color": "#050505",
+            "shadow_color": QColor(154, 181, 147, 0),
+            "shadow_active": QColor(154, 181, 147, 140),
+        },
+        "success_dragonly": {
+            "title": "转换成功",
+            "sub": "按住拖入 MuseScore",
+            "bg": "#9AB593",
             "bg_hover": "#ADC9A6",
             "color": "#050505",
             "shadow_color": QColor(154, 181, 147, 0),
@@ -112,7 +131,7 @@ CFG = {
 #  重写后的核心逻辑：消除冷启动，速度起飞！
 # ─────────────────────────────────────────────
 class WorkerThread(QThread):
-    finished = pyqtSignal(str)
+    finished = pyqtSignal(str, object)  # (musicxml 路径, stafflist payload bytes 或 None)
     error = pyqtSignal(str)
 
     def __init__(self, img_path):
@@ -141,7 +160,19 @@ class WorkerThread(QThread):
 
             # 3. 直接输出 MusicXML（不再转 MIDI），供 MuseScore 打开/导入
             if os.path.exists(out_xml):
-                self.finished.emit(out_xml)
+                # 4. 生成 MuseScore 剪贴板 payload（失败不影响拖拽功能）
+                payload = None
+                if ENABLE_CLIPBOARD and os.path.exists(MUSESCORE_EXE):
+                    try:
+                        payload, warns = stafflist.musicxml_to_stafflist(
+                            out_xml, MUSESCORE_EXE,
+                            work_dir=os.path.dirname(out_xml),
+                        )
+                        for w in warns:
+                            print("stafflist:", w)
+                    except Exception:
+                        print(traceback.format_exc())
+                self.finished.emit(out_xml, payload)
             else:
                 self.error.emit("AI 识别完成，但未能生成 XML 文件")
 
@@ -403,10 +434,17 @@ class HomrGui(QWidget):
             self.thread.error.connect(self.on_process_error)
             self.thread.start()
 
-    def on_process_success(self, out_file):
+    def on_process_success(self, out_file, clipboard_payload):
         if os.path.exists(out_file):
             self.current_output = out_file
-            self._apply_state("success")
+            if clipboard_payload:
+                # Qt→Qt 设置 MuseScore 内部格式，去 MuseScore 选中小节后 Ctrl+V
+                md = QMimeData()
+                md.setData(MUSESCORE_CLIPBOARD_MIME, QByteArray(clipboard_payload))
+                QApplication.clipboard().setMimeData(md)
+                self._apply_state("success")
+            else:
+                self._apply_state("success_dragonly")
         else:
             self.on_process_error("找不到输出的 MusicXML 文件")
 

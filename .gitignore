@@ -29,3 +29,4 @@ res/   # 如果 res 文件夹里只有你截图里的那些 UI 图片则保留�
 *.musicxml
 *.mid
 *.autosave
+work/
