@@ -41,7 +41,6 @@ from PyQt6.QtGui import (
 )
 
 # 【核心优化 1】把庞大的库和 AI 核心在软件启动时就加载进内存，一直待命！
-from music21 import converter
 from homr.main import process_image, ProcessingConfig
 from homr.music_xml_generator import XmlGeneratorArguments
 
@@ -89,7 +88,7 @@ CFG = {
         },
         "success": {
             "title": "转换成功",
-            "sub": "按住拖入 DAW",
+            "sub": "按住拖入 MuseScore",
             "bg": "#9AB593",            # Muted Pastel Green (柔和绿)
             "bg_hover": "#ADC9A6",
             "color": "#050505",
@@ -144,14 +143,10 @@ class WorkerThread(QThread):
             process_image(self.img_path, config, xml_args)
 
             out_xml = os.path.splitext(self.img_path)[0] + ".musicxml"
-            out_mid = os.path.splitext(self.img_path)[0] + ".mid"
 
-            # 3. 将 MusicXML 转 MIDI
-            # (此时 music21 已经在内存中，转换瞬间完成)
+            # 3. 直接输出 MusicXML（不再转 MIDI），供 MuseScore 打开/导入
             if os.path.exists(out_xml):
-                score = converter.parse(out_xml)
-                score.write('midi', fp=out_mid)
-                self.finished.emit(out_mid)
+                self.finished.emit(out_xml)
             else:
                 self.error.emit("AI 识别完成，但未能生成 XML 文件")
 
@@ -177,7 +172,7 @@ class HomrGui(QWidget):
 
     # ── UI 初始化 ─────────────────────────────
     def initUI(self):
-        self.setWindowTitle('HOMR · 乐谱转MIDI')
+        self.setWindowTitle('HOMR · 乐谱转MusicXML')
         self.setFixedSize(*CFG["WINDOW_SIZE"])
         self.setWindowFlags(
             Qt.WindowType.WindowStaysOnTopHint |
@@ -207,7 +202,7 @@ class HomrGui(QWidget):
             background-color: transparent;
         """)
 
-        sub_lbl = QLabel("Score to MIDI")
+        sub_lbl = QLabel("Score to MusicXML")
         sub_lbl.setStyleSheet(f"""
             color: {CFG['COLOR_TEXT_SUB']};
             font-family: {CFG['FONT_FAMILY']};
@@ -403,7 +398,9 @@ class HomrGui(QWidget):
 
             self._apply_state("processing")
 
-            img_path = os.path.abspath("temp_score.png")
+            work_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "work")
+            os.makedirs(work_dir, exist_ok=True)
+            img_path = os.path.join(work_dir, "temp_score.png")
             img.save(img_path)
 
             self.thread = WorkerThread(img_path)
@@ -416,7 +413,7 @@ class HomrGui(QWidget):
             self.current_output = out_file
             self._apply_state("success")
         else:
-            self.on_process_error("找不到输出的 MIDI 文件")
+            self.on_process_error("找不到输出的 MusicXML 文件")
 
     def on_process_error(self, err_msg):
         print("识别错误:", err_msg)
